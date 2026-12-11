@@ -1,4 +1,4 @@
-import type { DiscoveredAirforceModel } from './providers/types.ts';
+import type { DiscoveredAirforceModel } from './providers/types';
 
 export type UserRole = 'user' | 'moderator' | 'admin' | 'super_admin';
 export type ToolId =

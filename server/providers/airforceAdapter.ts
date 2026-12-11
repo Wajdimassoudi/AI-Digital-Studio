@@ -9,7 +9,7 @@ import type {
   VideoModelCaps,
   VideoPollResult,
   VideoSubmitInput,
-} from './types.ts';
+} from './types';
 
 interface RawAirforceModel {
   id: string;

@@ -1,12 +1,12 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { decryptSecret } from './cryptoVault.ts';
-import { MEDIA_DIR, store } from './db.ts';
-import { validateAirforceBaseUrl } from './providers/airforceAdapter.ts';
-import { getProviderAdapter } from './providers/registry.ts';
-import type { DiscoveredAirforceModel, ModelCapability } from './providers/types.ts';
-import type { ToolAssignmentKey, ToolId } from './types.ts';
+import { decryptSecret } from './cryptoVault';
+import { MEDIA_DIR, store } from './db';
+import { validateAirforceBaseUrl } from './providers/airforceAdapter';
+import { getProviderAdapter } from './providers/registry';
+import type { DiscoveredAirforceModel, ModelCapability } from './providers/types';
+import type { ToolAssignmentKey, ToolId } from './types';
 
 const userRateMap = new Map<string, number[]>();
 const providerRateMap = new Map<string, number[]>();

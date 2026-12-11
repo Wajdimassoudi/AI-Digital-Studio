@@ -9,17 +9,32 @@ import type {
   SystemSettingsRecord,
   ToolAssignmentKey,
   ToolModelAssignment,
-} from './types.ts';
+} from './types';
 
-const DATA_DIR = process.env.VERCEL
-  ? path.join(os.tmpdir(), 'ai-digital-studio-data')
-  : path.resolve(process.cwd(), 'data');
+function resolveWritableDataDir(): string {
+  if (process.env.VERCEL || process.env.VERCEL_ENV || process.env.AWS_LAMBDA_FUNCTION_NAME) {
+    return path.join(os.tmpdir(), 'ai-digital-studio-data');
+  }
+  const preferred = path.resolve(process.cwd(), 'data');
+  try {
+    fs.mkdirSync(preferred, { recursive: true });
+    return preferred;
+  } catch {
+    return path.join(os.tmpdir(), 'ai-digital-studio-data');
+  }
+}
+
+const DATA_DIR = resolveWritableDataDir();
 export const MEDIA_DIR = path.join(DATA_DIR, 'media');
 const DB_FILE = path.join(DATA_DIR, 'studio-db.json');
 
 function ensureDirs() {
-  fs.mkdirSync(DATA_DIR, { recursive: true });
-  fs.mkdirSync(MEDIA_DIR, { recursive: true });
+  try {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    fs.mkdirSync(MEDIA_DIR, { recursive: true });
+  } catch {
+    // Fallback to memory-only if filesystem is completely locked
+  }
 }
 
 function defaultPricingPlans(): PricingPlanRecord[] {
@@ -258,10 +273,14 @@ class StudioStore {
   }
 
   save(): void {
-    ensureDirs();
-    const tmp = `${DB_FILE}.${crypto.randomBytes(4).toString('hex')}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(this.data, null, 2), 'utf-8');
-    fs.renameSync(tmp, DB_FILE);
+    try {
+      ensureDirs();
+      const tmp = `${DB_FILE}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify(this.data, null, 2), 'utf-8');
+      fs.renameSync(tmp, DB_FILE);
+    } catch {
+      // Keep running in-memory if ephemeral disk write fails
+    }
   }
 
   reserveCredits(

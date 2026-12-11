@@ -8,10 +8,10 @@ import {
   resolveAirforceApiKey,
   resolveModelChain,
   updateAirforceMetrics,
-} from './aiGateway.ts';
-import { MEDIA_DIR, store } from './db.ts';
-import { getProviderAdapter } from './providers/registry.ts';
-import type { VideoGenerationJobRecord } from './types.ts';
+} from './aiGateway';
+import { MEDIA_DIR, store } from './db';
+import { getProviderAdapter } from './providers/registry';
+import type { VideoGenerationJobRecord } from './types';
 
 function generateSrtFromScript(script: string, durationSec: number): string {
   const sentences = script

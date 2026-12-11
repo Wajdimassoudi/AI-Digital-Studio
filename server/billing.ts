@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
-import { verifyStripeWebhookSignature } from './cryptoVault.ts';
-import { store } from './db.ts';
-import type { PaymentTransactionRecord } from './types.ts';
+import { verifyStripeWebhookSignature } from './cryptoVault';
+import { store } from './db';
+import type { PaymentTransactionRecord } from './types';
 
 export const CREDIT_PACKS = [
   { id: 'pack_250', name: '250 Credits Pack', credits: 250, amountCents: 500 },

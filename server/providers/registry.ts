@@ -1,5 +1,5 @@
-import { AirforceAdapter } from './airforceAdapter.ts';
-import type { ProviderAdapter } from './types.ts';
+import { AirforceAdapter } from './airforceAdapter';
+import type { ProviderAdapter } from './types';
 
 const adapters = new Map<string, ProviderAdapter>();
 

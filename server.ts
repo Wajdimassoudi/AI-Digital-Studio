@@ -5,7 +5,6 @@ import multer from 'multer';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { createRequire } from 'node:module';
 import {
   discoverAirforceModels,
   getAirforceCapabilitiesSummary,
@@ -14,13 +13,13 @@ import {
   runTextGateway,
   testAirforceConnection,
   validateExternalProviderUrl,
-} from './server/aiGateway.ts';
+} from './server/aiGateway';
 import {
   CREDIT_PACKS,
   createCheckoutSession,
   createSignedSandboxWebhookPayload,
   processVerifiedStripeWebhook,
-} from './server/billing.ts';
+} from './server/billing';
 import {
   encryptSecret,
   hashPassword,
@@ -28,17 +27,11 @@ import {
   signSessionToken,
   verifyPassword,
   verifySessionToken,
-} from './server/cryptoVault.ts';
-import { MEDIA_DIR, store } from './server/db.ts';
-import { listProviderAdapters } from './server/providers/registry.ts';
-import type { PricingPlanRecord, ProfileRecord, ToolAssignmentKey, ToolId } from './server/types.ts';
-import { recoverStaleVideoJobs, startVideoJob } from './server/videoWorker.ts';
-
-const require = createRequire(import.meta.url);
-// pdf-parse v2 exports { PDFParse } class
-const { PDFParse } = require('pdf-parse') as {
-  PDFParse: new (opts: { data: Buffer }) => { getText: () => Promise<{ text: string }> };
-};
+} from './server/cryptoVault';
+import { MEDIA_DIR, store } from './server/db';
+import { listProviderAdapters } from './server/providers/registry';
+import type { PricingPlanRecord, ProfileRecord, ToolAssignmentKey, ToolId } from './server/types';
+import { recoverStaleVideoJobs, startVideoJob } from './server/videoWorker';
 
 const PORT = 3000;
 export const app = express();
@@ -188,110 +181,118 @@ app.post('/api/contact', (req, res) => {
 
 // ---------- AUTHENTICATION ----------
 app.post('/api/auth/register', (req, res) => {
-  if (!store.db.systemSettings.allowNewRegistrations) {
-    res.status(403).json({ error: 'New registrations are currently paused by the administrator.' });
-    return;
-  }
-  const { email, password, fullName, company } = req.body || {};
-  const normalizedEmail = String(email || '').trim().toLowerCase();
-  if (!normalizedEmail || !normalizedEmail.includes('@')) {
-    res.status(400).json({ error: 'Please provide a valid email address.' });
-    return;
-  }
-  if (!password || String(password).length < 8) {
-    res.status(400).json({ error: 'Password must be at least 8 characters.' });
-    return;
-  }
-  if (store.db.profiles.some((p) => p.email === normalizedEmail)) {
-    res.status(409).json({ error: 'An account with this email already exists.' });
-    return;
-  }
+  try {
+    if (!store.db.systemSettings.allowNewRegistrations) {
+      res.status(403).json({ error: 'New registrations are currently paused by the administrator.' });
+      return;
+    }
+    const { email, password, fullName, company } = req.body || {};
+    const normalizedEmail = String(email || '').trim().toLowerCase();
+    if (!normalizedEmail || !normalizedEmail.includes('@')) {
+      res.status(400).json({ error: 'Please provide a valid email address.' });
+      return;
+    }
+    if (!password || String(password).length < 8) {
+      res.status(400).json({ error: 'Password must be at least 8 characters.' });
+      return;
+    }
+    if (store.db.profiles.some((p) => p.email === normalizedEmail)) {
+      res.status(409).json({ error: 'An account with this email already exists.' });
+      return;
+    }
 
-  const userId = crypto.randomUUID();
-  const now = new Date().toISOString();
-  const isFirstUser = store.db.profiles.length === 0;
-  const profile: ProfileRecord = {
-    id: userId,
-    email: normalizedEmail,
-    fullName: String(fullName || normalizedEmail.split('@')[0]).slice(0, 120),
-    passwordHash: hashPassword(String(password)),
-    company: String(company || '').slice(0, 120),
-    avatarUrl: null,
-    locale: 'en',
-    themePreference: 'dark',
-    status: 'active',
-    role: isFirstUser && !store.db.systemSettings.adminClaimed && !process.env.ADMIN_PASSCODE ? 'super_admin' : 'user',
-    resetToken: null,
-    resetTokenExpiresAt: null,
-    lastActiveAt: now,
-    createdAt: now,
-    updatedAt: now,
-  };
+    const userId = crypto.randomUUID();
+    const now = new Date().toISOString();
+    const isFirstUser = store.db.profiles.length === 0;
+    const profile: ProfileRecord = {
+      id: userId,
+      email: normalizedEmail,
+      fullName: String(fullName || normalizedEmail.split('@')[0]).slice(0, 120),
+      passwordHash: hashPassword(String(password)),
+      company: String(company || '').slice(0, 120),
+      avatarUrl: null,
+      locale: 'en',
+      themePreference: 'dark',
+      status: 'active',
+      role: isFirstUser && !store.db.systemSettings.adminClaimed && !process.env.ADMIN_PASSCODE ? 'super_admin' : 'user',
+      resetToken: null,
+      resetTokenExpiresAt: null,
+      lastActiveAt: now,
+      createdAt: now,
+      updatedAt: now,
+    };
 
-  if (profile.role === 'super_admin') {
-    store.db.systemSettings.adminClaimed = true;
+    if (profile.role === 'super_admin') {
+      store.db.systemSettings.adminClaimed = true;
+    }
+
+    store.db.profiles.push(profile);
+    store.db.creditBalances.push({
+      userId,
+      availableCredits: 50,
+      reservedCredits: 0,
+      lifetimePurchased: 0,
+      lifetimeUsed: 0,
+      updatedAt: now,
+    });
+    store.db.subscriptions.push({
+      id: crypto.randomUUID(),
+      userId,
+      planId: 'free',
+      status: 'active',
+      billingCycle: 'monthly',
+      provider: 'stripe',
+      currentPeriodStart: now,
+      currentPeriodEnd: new Date(Date.now() + 30 * 86400_000).toISOString(),
+      cancelAtPeriodEnd: false,
+      updatedAt: now,
+    });
+    store.db.creditTransactions.unshift({
+      id: crypto.randomUUID(),
+      userId,
+      type: 'grant',
+      amount: 50,
+      balanceAfter: 50,
+      referenceId: null,
+      idempotencyKey: `welcome_${userId}`,
+      description: 'Welcome Free Plan credit grant',
+      createdAt: now,
+    });
+    store.pushNotification(
+      userId,
+      'Welcome to AI Digital Studio',
+      'Your account includes 50 Free Plan credits to test our AI tools.',
+      'info'
+    );
+    store.save();
+
+    const token = signSessionToken(profile.id, profile.email);
+    res.status(201).json({ token, user: sanitizeUser(profile) });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : 'Registration failed on server' });
   }
-
-  store.db.profiles.push(profile);
-  store.db.creditBalances.push({
-    userId,
-    availableCredits: 50,
-    reservedCredits: 0,
-    lifetimePurchased: 0,
-    lifetimeUsed: 0,
-    updatedAt: now,
-  });
-  store.db.subscriptions.push({
-    id: crypto.randomUUID(),
-    userId,
-    planId: 'free',
-    status: 'active',
-    billingCycle: 'monthly',
-    provider: 'stripe',
-    currentPeriodStart: now,
-    currentPeriodEnd: new Date(Date.now() + 30 * 86400_000).toISOString(),
-    cancelAtPeriodEnd: false,
-    updatedAt: now,
-  });
-  store.db.creditTransactions.unshift({
-    id: crypto.randomUUID(),
-    userId,
-    type: 'grant',
-    amount: 50,
-    balanceAfter: 50,
-    referenceId: null,
-    idempotencyKey: `welcome_${userId}`,
-    description: 'Welcome Free Plan credit grant',
-    createdAt: now,
-  });
-  store.pushNotification(
-    userId,
-    'Welcome to AI Digital Studio',
-    'Your account includes 50 Free Plan credits to test our AI tools.',
-    'info'
-  );
-  store.save();
-
-  const token = signSessionToken(profile.id, profile.email);
-  res.status(201).json({ token, user: sanitizeUser(profile) });
 });
 
 app.post('/api/auth/login', (req, res) => {
-  const { email, password } = req.body || {};
-  const normalizedEmail = String(email || '').trim().toLowerCase();
-  const profile = store.db.profiles.find((p) => p.email === normalizedEmail);
-  if (!profile || !verifyPassword(String(password || ''), profile.passwordHash)) {
-    res.status(401).json({ error: 'Invalid email or password.' });
-    return;
+  try {
+    const { email, password } = req.body || {};
+    const normalizedEmail = String(email || '').trim().toLowerCase();
+    const profile = store.db.profiles.find((p) => p.email === normalizedEmail);
+    if (!profile || !verifyPassword(String(password || ''), profile.passwordHash)) {
+      res.status(401).json({ error: 'Invalid email or password.' });
+      return;
+    }
+    if (profile.status === 'suspended') {
+      res.status(403).json({ error: 'Your account has been suspended. Contact support.' });
+      return;
+    }
+    profile.lastActiveAt = new Date().toISOString();
+    store.save();
+    const token = signSessionToken(profile.id, profile.email);
+    res.json({ token, user: sanitizeUser(profile) });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : 'Login failed on server' });
   }
-  if (profile.status === 'suspended') {
-    res.status(403).json({ error: 'Your account has been suspended. Contact support.' });
-    return;
-  }
-  profile.lastActiveAt = new Date().toISOString();
-  store.save();
-  const token = signSessionToken(profile.id, profile.email);
-  res.json({ token, user: sanitizeUser(profile) });
 });
 
 app.post('/api/auth/forgot-password', (req, res) => {
@@ -540,7 +541,17 @@ app.post('/api/documents/upload', requireAuth, upload.single('file'), async (req
     let extractedText = '';
     const lower = originalname.toLowerCase();
     if (lower.endsWith('.pdf') || mimetype === 'application/pdf') {
-      const parser = new PDFParse({ data: buffer });
+      const pdfMod = (await import('pdf-parse')) as {
+        PDFParse?: new (opts: { data: Buffer }) => { getText: () => Promise<{ text: string }> };
+        default?: {
+          PDFParse?: new (opts: { data: Buffer }) => { getText: () => Promise<{ text: string }> };
+        };
+      };
+      const PDFParseCtor = pdfMod.PDFParse || pdfMod.default?.PDFParse;
+      if (!PDFParseCtor) {
+        throw new Error('PDF parser is unavailable in this runtime environment.');
+      }
+      const parser = new PDFParseCtor({ data: buffer });
       const parsed = await parser.getText();
       extractedText = parsed.text || '';
     } else if (lower.endsWith('.docx') || mimetype.includes('wordprocessingml')) {
@@ -1157,9 +1168,14 @@ app.all('/api/*', (_req, res) => {
   res.status(404).json({ error: 'API endpoint not found' });
 });
 
+app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+  res.status(500).json({ error: err instanceof Error ? err.message : 'Internal server error' });
+});
+
 async function startServer() {
-  if (process.env.NODE_ENV !== 'production') {
-    const { createServer: createViteServer } = await import('vite');
+  if (process.env.NODE_ENV !== 'production' && !process.env.VERCEL) {
+    const vitePkg = 'vite';
+    const { createServer: createViteServer } = (await import(vitePkg)) as typeof import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',

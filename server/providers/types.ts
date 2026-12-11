@@ -1,4 +1,4 @@
-import type { ToolId } from '../types.ts';
+import type { ToolId } from '../types';
 
 export type ModelCapability = 'chat' | 'vision' | 'documents' | 'image' | 'video_t2v' | 'video_i2v' | 'tts';
 

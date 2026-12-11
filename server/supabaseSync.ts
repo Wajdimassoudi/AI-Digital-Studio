@@ -1,5 +1,5 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
-import { store } from './db';
+import { sanitizeProviderBaseUrl, store } from './db';
 import type {
   AiProjectRecord,
   AiUsageLogRecord,
@@ -372,13 +372,20 @@ export async function ensureSupabaseBootstrapped(): Promise<void> {
 
       if (cfgRes.data) {
         const c = cfgRes.data;
+        const hasEnvKey = Boolean(process.env.AIRFORCE_API_KEY);
+        const resolvedHasKey = Boolean(c.encrypted_api_key || hasEnvKey);
         store.db.airforceConfig = {
           ...store.db.airforceConfig,
-          baseUrl: c.base_url || store.db.airforceConfig.baseUrl,
+          baseUrl: sanitizeProviderBaseUrl(c.base_url || store.db.airforceConfig.baseUrl),
           encryptedApiKey: c.encrypted_api_key ?? store.db.airforceConfig.encryptedApiKey,
-          keyHint: c.key_hint ?? store.db.airforceConfig.keyHint,
+          keyHint:
+            c.key_hint ??
+            (hasEnvKey ? 'Server Env (AIRFORCE_API_KEY)' : store.db.airforceConfig.keyHint),
           enabled: typeof c.enabled === 'boolean' ? c.enabled : store.db.airforceConfig.enabled,
-          status: c.status || store.db.airforceConfig.status,
+          status:
+            resolvedHasKey && c.status === 'unconfigured'
+              ? 'healthy'
+              : c.status || store.db.airforceConfig.status,
           timeoutMs: Number(c.timeout_ms ?? store.db.airforceConfig.timeoutMs),
           maxRetries: Number(c.max_retries ?? store.db.airforceConfig.maxRetries),
           rateLimitRpm: Number(c.rate_limit_rpm ?? store.db.airforceConfig.rateLimitRpm),

@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   discoverAirforceModels,
+  ensureModelsDiscovered,
   getAirforceCapabilitiesSummary,
   getHealthSnapshot,
   runImageGateway,
@@ -184,7 +185,8 @@ function sanitizeAirforceForClient() {
 }
 
 // ---------- PUBLIC CONFIG & PRICING ----------
-app.get('/api/public/bootstrap', (_req, res) => {
+app.get('/api/public/bootstrap', async (_req, res) => {
+  await ensureModelsDiscovered(2500);
   res.json({
     siteName: store.db.systemSettings.siteName,
     supportEmail: store.db.systemSettings.supportEmail,
@@ -1043,7 +1045,7 @@ app.get('/api/admin/overview', requireAuth, requireAdmin, async (_req, res) => {
   });
 });
 
-app.put('/api/admin/airforce/config', requireAuth, requireAdmin, (req: AuthedRequest, res) => {
+app.put('/api/admin/airforce/config', requireAuth, requireAdmin, async (req: AuthedRequest, res) => {
   const cfg = store.db.airforceConfig;
   const {
     baseUrl,
@@ -1088,6 +1090,7 @@ app.put('/api/admin/airforce/config', requireAuth, requireAdmin, (req: AuthedReq
     keyUpdated: Boolean(apiKey || clearApiKey),
   });
   store.save();
+  await ensureModelsDiscovered(2500);
   void syncAirforceConfigToSupabase(cfg);
   res.json({ airforce: sanitizeAirforceForClient(), health: getHealthSnapshot() });
 });

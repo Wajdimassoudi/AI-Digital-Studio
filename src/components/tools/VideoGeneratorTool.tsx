@@ -25,7 +25,7 @@ const AIRFORCE_TTS_VOICES = [
 ];
 
 export function VideoGeneratorTool() {
-  const { setUser, bootstrap } = useStudio();
+  const { user, navigate, setUser, bootstrap, refreshBootstrap } = useStudio();
   const caps = bootstrap?.airforceCapabilities;
   const durations = caps?.supportedDurations?.length ? caps.supportedDurations : [5, 10, 15];
 
@@ -57,8 +57,9 @@ export function VideoGeneratorTool() {
   }
 
   useEffect(() => {
+    void refreshBootstrap();
     void fetchJobs();
-  }, []);
+  }, [refreshBootstrap]);
 
   useEffect(() => {
     const hasActive = jobs.some((j) =>
@@ -122,6 +123,8 @@ export function VideoGeneratorTool() {
 
   const creditPreview = duration >= 15 ? 24 : duration >= 10 ? 16 : 10;
   const modeSupported = mode === 'text_to_video' ? caps?.t2vSupported !== false : caps?.i2vSupported !== false;
+  const missingKey = caps ? !caps.hasKey : false;
+  const isAdminUser = user?.role === 'admin' || user?.role === 'super_admin';
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
@@ -157,11 +160,31 @@ export function VideoGeneratorTool() {
           </button>
         </div>
 
-        {!modeSupported && (
+        {missingKey && (
+          <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-700 dark:text-amber-300 flex items-start justify-between gap-2">
+            <div className="flex items-start gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>
+                Add <span className="font-mono">AIRFORCE_API_KEY</span> in Vercel Environment Variables or in Admin to run live video generation.
+              </span>
+            </div>
+            {isAdminUser && (
+              <button
+                type="button"
+                onClick={() => navigate('/admin')}
+                className="shrink-0 px-2.5 py-1 rounded bg-amber-600 text-white font-medium hover:bg-amber-700 cursor-pointer"
+              >
+                Open Admin
+              </button>
+            )}
+          </div>
+        )}
+
+        {!missingKey && !modeSupported && (
           <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-700 dark:text-amber-300 flex items-start gap-2">
             <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
             <span>
-              Selected video mode is currently unavailable on Api.Airforce or API key is not configured in Admin.
+              Selected video mode is currently unavailable on Api.Airforce. Check Admin &gt; Api.Airforce Config.
             </span>
           </div>
         )}
@@ -304,7 +327,7 @@ export function VideoGeneratorTool() {
 
         <button
           type="submit"
-          disabled={submitting || !modeSupported}
+          disabled={submitting || (!missingKey && !modeSupported)}
           className="w-full py-2.5 text-sm font-semibold rounded-lg bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50 inline-flex items-center justify-center gap-2 cursor-pointer"
         >
           {submitting && <Loader2 className="w-4 h-4 animate-spin" />}

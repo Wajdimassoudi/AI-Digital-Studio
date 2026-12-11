@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { validateAirforceBaseUrl } from './providers/airforceAdapter';
 import type {
   AirforceConfigRecord,
   CreditBalanceRecord,
@@ -13,6 +14,16 @@ import type {
   ToolAssignmentKey,
   ToolModelAssignment,
 } from './types';
+
+export function sanitizeProviderBaseUrl(raw?: string | null): string {
+  const trimmed = typeof raw === 'string' ? raw.trim() : '';
+  if (!trimmed) return 'https://api.airforce/v1';
+  try {
+    return validateAirforceBaseUrl(trimmed);
+  } catch {
+    return 'https://api.airforce/v1';
+  }
+}
 
 function resolveWritableDataDir(): string {
   if (process.env.VERCEL || process.env.VERCEL_ENV || process.env.AWS_LAMBDA_FUNCTION_NAME) {
@@ -170,7 +181,7 @@ export function defaultAirforceConfig(): AirforceConfigRecord {
   return {
     providerId: 'airforce',
     name: 'Api.Airforce',
-    baseUrl: (process.env.AIRFORCE_BASE_URL || 'https://api.airforce/v1').replace(/\/$/, ''),
+    baseUrl: sanitizeProviderBaseUrl(process.env.AIRFORCE_BASE_URL),
     encryptedApiKey: null,
     keyHint: hasEnvKey ? 'Server Env (AIRFORCE_API_KEY)' : null,
     envKeyName: 'AIRFORCE_API_KEY',
@@ -254,6 +265,7 @@ class StudioStore {
             ? {
                 ...defaults.airforceConfig,
                 ...parsed.airforceConfig,
+                baseUrl: sanitizeProviderBaseUrl(parsed.airforceConfig.baseUrl),
                 toolModelAssignments: {
                   ...defaultToolModelAssignments(),
                   ...(parsed.airforceConfig.toolModelAssignments || {}),

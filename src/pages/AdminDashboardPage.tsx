@@ -10,6 +10,7 @@ import {
   Server,
   ShieldCheck,
 } from 'lucide-react';
+import { useStudio } from '../context/StudioContext';
 import { apiRequest } from '../lib/api';
 import type {
   AirforceConfigClient,
@@ -92,6 +93,7 @@ const ASSIGNMENT_ROWS: Array<{
 ];
 
 export function AdminDashboardPage() {
+  const { refreshBootstrap } = useStudio();
   const [tab, setTab] = useState<'overview' | 'airforce' | 'models' | 'health' | 'users' | 'plans'>('overview');
   const [data, setData] = useState<AdminOverview | null>(null);
   const [apiKeyInput, setApiKeyInput] = useState('');
@@ -152,6 +154,7 @@ export function AdminDashboardPage() {
       );
       setData((prev) => (prev ? { ...prev, airforce: res.airforce, health: res.health } : prev));
       setApiKeyInput('');
+      void refreshBootstrap();
       setBanner({ type: 'ok', text: 'Api.Airforce configuration encrypted and saved on the backend.' });
     } catch (err) {
       setBanner({ type: 'err', text: err instanceof Error ? err.message : 'Failed to save Api.Airforce config' });
@@ -172,6 +175,7 @@ export function AdminDashboardPage() {
         }
       );
       setData((prev) => (prev ? { ...prev, airforce: res.airforce, health: res.health } : prev));
+      void refreshBootstrap();
       setBanner({ type: 'ok', text: 'Stored database API key cleared.' });
     } catch (err) {
       setBanner({ type: 'err', text: err instanceof Error ? err.message : 'Failed to clear API key' });
@@ -191,6 +195,7 @@ export function AdminDashboardPage() {
         health: ApiHealthSnapshot;
       }>('/api/admin/airforce/test', { method: 'POST' });
       setData((prev) => (prev ? { ...prev, airforce: res.airforce, health: res.health } : prev));
+      void refreshBootstrap();
       setBanner({ type: res.ok ? 'ok' : 'err', text: res.message });
     } catch (err) {
       setBanner({ type: 'err', text: err instanceof Error ? err.message : 'Connection test failed' });
@@ -209,6 +214,7 @@ export function AdminDashboardPage() {
         health: ApiHealthSnapshot;
       }>('/api/admin/airforce/discover', { method: 'POST' });
       setData((prev) => (prev ? { ...prev, airforce: res.airforce, health: res.health } : prev));
+      void refreshBootstrap();
       setBanner({
         type: 'ok',
         text: `Discovered ${res.summary.total} models from ${af.baseUrl}/models (${res.summary.operational} operational: ${res.summary.chat} chat, ${res.summary.image} image, ${res.summary.video} video, ${res.summary.tts} TTS).`,

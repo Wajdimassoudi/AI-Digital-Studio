@@ -245,6 +245,25 @@ export async function discoverAirforceModels(): Promise<{
   }
 }
 
+let lastAutoDiscoveryAttemptAt = 0;
+
+export async function ensureModelsDiscovered(maxWaitMs = 2500): Promise<void> {
+  const cfg = store.db.airforceConfig;
+  if (!cfg.enabled || cfg.discoveredModels.length > 0) return;
+  const now = Date.now();
+  if (now - lastAutoDiscoveryAttemptAt < 60_000) return;
+  lastAutoDiscoveryAttemptAt = now;
+
+  try {
+    await Promise.race([
+      discoverAirforceModels(),
+      new Promise<void>((resolve) => setTimeout(resolve, maxWaitMs)),
+    ]);
+  } catch {
+    // Non-fatal auto-discovery
+  }
+}
+
 export async function testAirforceConnection(): Promise<{
   ok: boolean;
   latencyMs: number;
@@ -631,9 +650,9 @@ export function getAirforceCapabilitiesSummary() {
     status: cfg.status,
     discoveredCount: catalog.length,
     operationalCount: operational.length,
-    t2vSupported: cfg.enabled && hasKey && (catalog.length === 0 || t2vModels.length > 0),
-    i2vSupported: cfg.enabled && hasKey && (catalog.length === 0 || i2vModels.length > 0),
-    ttsSupported: cfg.enabled && hasKey && (catalog.length === 0 || ttsModels.length > 0),
+    t2vSupported: cfg.enabled && (catalog.length === 0 || t2vModels.length > 0),
+    i2vSupported: cfg.enabled && (catalog.length === 0 || i2vModels.length > 0),
+    ttsSupported: cfg.enabled && (catalog.length === 0 || ttsModels.length > 0),
     musicSupported: musicOperational,
     supportedDurations,
     activeVideoModels: videoModels.map((v) => ({

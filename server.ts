@@ -6,7 +6,6 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
-import { createServer as createViteServer } from 'vite';
 import {
   discoverAirforceModels,
   getAirforceCapabilitiesSummary,
@@ -42,7 +41,7 @@ const { PDFParse } = require('pdf-parse') as {
 };
 
 const PORT = 3000;
-const app = express();
+export const app = express();
 app.set('trust proxy', true);
 
 const upload = multer({
@@ -1154,19 +1153,13 @@ app.put('/api/admin/settings', requireAuth, requireAdmin, (req: AuthedRequest, r
   res.json({ settings: s });
 });
 
-// Scheduled cleanup & stale video job recovery (runs every 5 minutes in server process)
-setInterval(() => {
-  recoverStaleVideoJobs();
-  const now = Date.now();
-  const prevCount = store.db.documents.length;
-  store.db.documents = store.db.documents.filter((d) => new Date(d.expiresAt).getTime() > now);
-  if (store.db.documents.length !== prevCount) {
-    store.save();
-  }
-}, 5 * 60 * 1000);
+app.all('/api/*', (_req, res) => {
+  res.status(404).json({ error: 'API endpoint not found' });
+});
 
 async function startServer() {
   if (process.env.NODE_ENV !== 'production') {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',
@@ -1185,4 +1178,19 @@ async function startServer() {
   });
 }
 
-startServer();
+if (!process.env.VERCEL) {
+  // Scheduled cleanup & stale video job recovery (runs every 5 minutes in long-lived server process)
+  setInterval(() => {
+    recoverStaleVideoJobs();
+    const now = Date.now();
+    const prevCount = store.db.documents.length;
+    store.db.documents = store.db.documents.filter((d) => new Date(d.expiresAt).getTime() > now);
+    if (store.db.documents.length !== prevCount) {
+      store.save();
+    }
+  }, 5 * 60 * 1000);
+
+  void startServer();
+}
+
+export default app;

@@ -1,7 +1,19 @@
 import crypto from 'node:crypto';
 
-const SESSION_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
-const VAULT_RAW = process.env.VAULT_ENCRYPTION_KEY || crypto.randomBytes(32).toString('hex');
+const SERVICE_ENTROPY = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.AIRFORCE_API_KEY || '';
+
+const SESSION_SECRET =
+  process.env.SESSION_SECRET ||
+  (SERVICE_ENTROPY
+    ? crypto.createHmac('sha256', SERVICE_ENTROPY).update('ai-digital-studio-session-v1').digest('hex')
+    : crypto.randomBytes(32).toString('hex'));
+
+const VAULT_RAW =
+  process.env.VAULT_ENCRYPTION_KEY ||
+  (SERVICE_ENTROPY
+    ? crypto.createHmac('sha256', SERVICE_ENTROPY).update('ai-digital-studio-vault-v1').digest('hex')
+    : crypto.randomBytes(32).toString('hex'));
+
 const VAULT_KEY = crypto.createHash('sha256').update(VAULT_RAW).digest();
 
 export function hashPassword(password: string): string {

@@ -19,16 +19,19 @@ export default function handler(req: Request, res: Response) {
     (req as Request & { originalUrl?: string }).originalUrl = req.url;
   }
 
-  // If Vercel's Node runtime already parsed JSON body before Express middleware runs,
-  // mark _body = true (except Stripe raw webhook route) so body-parser doesn't re-read an ended stream.
-  const isStripeWebhook = (req.url || '').startsWith('/api/webhooks/stripe');
-  if (
-    !isStripeWebhook &&
-    req.body !== undefined &&
-    typeof req.body === 'object' &&
-    !Buffer.isBuffer(req.body)
-  ) {
-    (req as Request & { _body?: boolean })._body = true;
+  try {
+    const isStripeWebhook = (req.url || '').startsWith('/api/webhooks/stripe');
+    if (
+      !isStripeWebhook &&
+      req.body !== undefined &&
+      req.body !== null &&
+      typeof req.body === 'object' &&
+      !Buffer.isBuffer(req.body)
+    ) {
+      (req as Request & { _body?: boolean })._body = true;
+    }
+  } catch {
+    // Let Express body-parser read stream if runtime body getter is unavailable
   }
 
   return app(req, res);

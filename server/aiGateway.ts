@@ -6,6 +6,11 @@ import { MEDIA_DIR, store } from './db';
 import { validateAirforceBaseUrl } from './providers/airforceAdapter';
 import { getProviderAdapter } from './providers/registry';
 import type { DiscoveredAirforceModel, ModelCapability } from './providers/types';
+import {
+  syncAirforceConfigToSupabase,
+  syncApiErrorToSupabase,
+  syncUsageLogToSupabase,
+} from './supabaseSync';
 import type { ToolAssignmentKey, ToolId } from './types';
 
 const userRateMap = new Map<string, number[]>();
@@ -68,7 +73,7 @@ export function recordApiError(params: {
   userId?: string | null;
   latencyMs?: number;
 }) {
-  store.db.apiErrorLogs.unshift({
+  const errEntry = {
     id: crypto.randomUUID(),
     providerId: store.db.airforceConfig.providerId,
     endpoint: params.endpoint,
@@ -79,11 +84,13 @@ export function recordApiError(params: {
     userId: params.userId ?? null,
     latencyMs: params.latencyMs ?? 0,
     createdAt: new Date().toISOString(),
-  });
+  };
+  store.db.apiErrorLogs.unshift(errEntry);
   if (store.db.apiErrorLogs.length > 500) {
     store.db.apiErrorLogs = store.db.apiErrorLogs.slice(0, 500);
   }
   store.save();
+  void syncApiErrorToSupabase(errEntry);
 }
 
 function extractStatusCode(msg: string): number | null {
@@ -107,6 +114,7 @@ export function updateAirforceMetrics(success: boolean, latencyMs: number, error
   cfg.lastCheckedAt = new Date().toISOString();
   cfg.updatedAt = new Date().toISOString();
   store.save();
+  void syncAirforceConfigToSupabase(cfg);
 }
 
 function modelMatchesCapability(model: DiscoveredAirforceModel, cap: ModelCapability): boolean {
@@ -362,7 +370,7 @@ export async function runTextGateway(req: TextGenerationRequest): Promise<TextGe
         `${req.toolId} completed via ${modelName}`
       );
 
-      store.db.aiUsageLogs.unshift({
+      const usageEntry = {
         id: crypto.randomUUID(),
         userId: req.userId,
         toolId: req.toolId,
@@ -376,14 +384,16 @@ export async function runTextGateway(req: TextGenerationRequest): Promise<TextGe
         creditsCharged: req.creditsCost,
         estimatedCostUsd: output.estimatedCostUsd,
         latencyMs,
-        status: i === 0 ? 'success' : 'failover_success',
+        status: (i === 0 ? 'success' : 'failover_success') as 'success' | 'failover_success',
         errorMessage: null,
         createdAt: new Date().toISOString(),
-      });
+      };
+      store.db.aiUsageLogs.unshift(usageEntry);
       if (store.db.aiUsageLogs.length > 2000) {
         store.db.aiUsageLogs = store.db.aiUsageLogs.slice(0, 2000);
       }
       store.save();
+      void syncUsageLogToSupabase(usageEntry);
 
       return {
         text: output.text,
@@ -405,7 +415,7 @@ export async function runTextGateway(req: TextGenerationRequest): Promise<TextGe
         userId: req.userId,
         latencyMs,
       });
-      store.db.aiUsageLogs.unshift({
+      const failedUsageEntry = {
         id: crypto.randomUUID(),
         userId: req.userId,
         toolId: req.toolId,
@@ -419,11 +429,13 @@ export async function runTextGateway(req: TextGenerationRequest): Promise<TextGe
         creditsCharged: 0,
         estimatedCostUsd: 0,
         latencyMs,
-        status: 'failed',
+        status: 'failed' as const,
         errorMessage: lastError,
         createdAt: new Date().toISOString(),
-      });
+      };
+      store.db.aiUsageLogs.unshift(failedUsageEntry);
       store.save();
+      void syncUsageLogToSupabase(failedUsageEntry);
     }
   }
 
@@ -526,10 +538,10 @@ export async function runImageGateway(params: {
         createdAt: new Date().toISOString(),
       };
       store.db.generatedImages.unshift(imageRecord);
-      store.db.aiUsageLogs.unshift({
+      const imageUsageEntry = {
         id: crypto.randomUUID(),
         userId: params.userId,
-        toolId: 'image',
+        toolId: 'image' as const,
         providerId: cfg.providerId,
         providerName: cfg.name,
         modelName,
@@ -540,11 +552,13 @@ export async function runImageGateway(params: {
         creditsCharged: params.creditsCost,
         estimatedCostUsd: 0.02,
         latencyMs,
-        status: i === 0 ? 'success' : 'failover_success',
+        status: (i === 0 ? 'success' : 'failover_success') as 'success' | 'failover_success',
         errorMessage: null,
         createdAt: new Date().toISOString(),
-      });
+      };
+      store.db.aiUsageLogs.unshift(imageUsageEntry);
       store.save();
+      void syncUsageLogToSupabase(imageUsageEntry);
 
       return {
         imageId: imageRecord.id,

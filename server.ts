@@ -30,6 +30,24 @@ import {
 } from './server/cryptoVault';
 import { MEDIA_DIR, store } from './server/db';
 import { listProviderAdapters } from './server/providers/registry';
+import {
+  deleteProjectFromSupabase,
+  ensureSupabaseBootstrapped,
+  hydrateUserFromSupabase,
+  isSupabaseEnabled,
+  loadAllAdminRecordsFromSupabase,
+  loadUserDashboardFromSupabase,
+  supabaseLoginUser,
+  supabaseRegisterUser,
+  syncAirforceConfigToSupabase,
+  syncCreditsToSupabase,
+  syncProfileToSupabase,
+  syncProjectToSupabase,
+  syncSubscriptionToSupabase,
+  syncSupportTicketToSupabase,
+  syncSystemSettingsToSupabase,
+  syncToolAssignmentsToSupabase,
+} from './server/supabaseSync';
 import type { PricingPlanRecord, ProfileRecord, ToolAssignmentKey, ToolId } from './server/types';
 import { recoverStaleVideoJobs, startVideoJob } from './server/videoWorker';
 
@@ -56,6 +74,20 @@ app.post('/api/webhooks/stripe', express.raw({ type: 'application/json' }), (req
 
 app.use(express.json({ limit: '15mb' }));
 
+app.use('/api', async (_req, _res, next) => {
+  await ensureSupabaseBootstrapped();
+  next();
+});
+
+app.get('/api/health', (_req, res) => {
+  res.json({
+    ok: true,
+    supabaseConnected: isSupabaseEnabled(),
+    runtime: process.env.VERCEL ? 'vercel' : 'node',
+    timestamp: new Date().toISOString(),
+  });
+});
+
 interface AuthedRequest extends Request {
   user?: ProfileRecord;
 }
@@ -81,27 +113,34 @@ function sanitizeUser(profile: ProfileRecord) {
   };
 }
 
-function requireAuth(req: AuthedRequest, res: Response, next: NextFunction) {
-  const authHeader = req.headers.authorization;
-  const queryToken = typeof req.query.token === 'string' ? req.query.token : null;
-  const token = authHeader?.startsWith('Bearer ') ? authHeader.slice(7) : queryToken;
-  if (!token) {
-    res.status(401).json({ error: 'Authentication required' });
-    return;
+async function requireAuth(req: AuthedRequest, res: Response, next: NextFunction) {
+  try {
+    const authHeader = req.headers.authorization;
+    const queryToken = typeof req.query.token === 'string' ? req.query.token : null;
+    const token = authHeader?.startsWith('Bearer ') ? authHeader.slice(7) : queryToken;
+    if (!token) {
+      res.status(401).json({ error: 'Authentication required' });
+      return;
+    }
+    const payload = verifySessionToken(token);
+    if (!payload) {
+      res.status(401).json({ error: 'Session expired or invalid' });
+      return;
+    }
+    let profile = store.db.profiles.find((p) => p.id === payload.userId);
+    if (!profile && isSupabaseEnabled()) {
+      profile = (await hydrateUserFromSupabase(payload.userId)) || undefined;
+    }
+    if (!profile || profile.status === 'suspended' || profile.status === 'deleted') {
+      res.status(403).json({ error: 'Account is suspended or unavailable' });
+      return;
+    }
+    profile.lastActiveAt = new Date().toISOString();
+    req.user = profile;
+    next();
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : 'Authentication check failed' });
   }
-  const payload = verifySessionToken(token);
-  if (!payload) {
-    res.status(401).json({ error: 'Session expired or invalid' });
-    return;
-  }
-  const profile = store.db.profiles.find((p) => p.id === payload.userId);
-  if (!profile || profile.status === 'suspended' || profile.status === 'deleted') {
-    res.status(403).json({ error: 'Account is suspended or unavailable' });
-    return;
-  }
-  profile.lastActiveAt = new Date().toISOString();
-  req.user = profile;
-  next();
 }
 
 function requireAdmin(req: AuthedRequest, res: Response, next: NextFunction) {
@@ -165,22 +204,24 @@ app.post('/api/contact', (req, res) => {
     res.status(400).json({ error: 'All fields are required' });
     return;
   }
-  store.db.supportTickets.unshift({
+  const ticket = {
     id: crypto.randomUUID(),
     userId: null,
     name: String(name).slice(0, 120),
     email: String(email).slice(0, 160),
     subject: String(subject).slice(0, 200),
     message: String(message).slice(0, 4000),
-    status: 'open',
+    status: 'open' as const,
     createdAt: new Date().toISOString(),
-  });
+  };
+  store.db.supportTickets.unshift(ticket);
   store.save();
+  void syncSupportTicketToSupabase(ticket);
   res.json({ ok: true, message: 'Support inquiry submitted successfully.' });
 });
 
 // ---------- AUTHENTICATION ----------
-app.post('/api/auth/register', (req, res) => {
+app.post('/api/auth/register', async (req, res) => {
   try {
     if (!store.db.systemSettings.allowNewRegistrations) {
       res.status(403).json({ error: 'New registrations are currently paused by the administrator.' });
@@ -196,6 +237,27 @@ app.post('/api/auth/register', (req, res) => {
       res.status(400).json({ error: 'Password must be at least 8 characters.' });
       return;
     }
+
+    const cleanFullName = String(fullName || normalizedEmail.split('@')[0]).slice(0, 120);
+    const cleanCompany = String(company || '').slice(0, 120);
+
+    if (isSupabaseEnabled()) {
+      const sbRes = await supabaseRegisterUser({
+        email: normalizedEmail,
+        password: String(password),
+        fullName: cleanFullName,
+        company: cleanCompany,
+      });
+      if ('error' in sbRes) {
+        res.status(sbRes.status).json({ error: sbRes.error });
+        return;
+      }
+      store.save();
+      const token = signSessionToken(sbRes.profile.id, sbRes.profile.email);
+      res.status(201).json({ token, user: sanitizeUser(sbRes.profile) });
+      return;
+    }
+
     if (store.db.profiles.some((p) => p.email === normalizedEmail)) {
       res.status(409).json({ error: 'An account with this email already exists.' });
       return;
@@ -207,9 +269,9 @@ app.post('/api/auth/register', (req, res) => {
     const profile: ProfileRecord = {
       id: userId,
       email: normalizedEmail,
-      fullName: String(fullName || normalizedEmail.split('@')[0]).slice(0, 120),
+      fullName: cleanFullName,
       passwordHash: hashPassword(String(password)),
-      company: String(company || '').slice(0, 120),
+      company: cleanCompany,
       avatarUrl: null,
       locale: 'en',
       themePreference: 'dark',
@@ -273,10 +335,30 @@ app.post('/api/auth/register', (req, res) => {
   }
 });
 
-app.post('/api/auth/login', (req, res) => {
+app.post('/api/auth/login', async (req, res) => {
   try {
     const { email, password } = req.body || {};
     const normalizedEmail = String(email || '').trim().toLowerCase();
+
+    if (isSupabaseEnabled()) {
+      const sbLogin = await supabaseLoginUser({
+        email: normalizedEmail,
+        password: String(password || ''),
+      });
+      if (!sbLogin.profile) {
+        res.status(sbLogin.status || 401).json({ error: sbLogin.error || 'Invalid email or password.' });
+        return;
+      }
+      if (sbLogin.profile.status === 'suspended') {
+        res.status(403).json({ error: 'Your account has been suspended. Contact support.' });
+        return;
+      }
+      store.save();
+      const token = signSessionToken(sbLogin.profile.id, sbLogin.profile.email);
+      res.json({ token, user: sanitizeUser(sbLogin.profile) });
+      return;
+    }
+
     const profile = store.db.profiles.find((p) => p.email === normalizedEmail);
     if (!profile || !verifyPassword(String(password || ''), profile.passwordHash)) {
       res.status(401).json({ error: 'Invalid email or password.' });
@@ -322,6 +404,7 @@ app.patch('/api/auth/profile', requireAuth, (req: AuthedRequest, res) => {
   if (themePreference === 'light' || themePreference === 'dark') user.themePreference = themePreference;
   user.updatedAt = new Date().toISOString();
   store.save();
+  void syncProfileToSupabase(user);
   res.json({ user: sanitizeUser(user) });
 });
 
@@ -357,6 +440,8 @@ app.post('/api/admin/claim', requireAuth, (req: AuthedRequest, res) => {
     store.db.systemSettings.adminClaimed = true;
     store.logAdminAction(user.id, user.email, 'claim_admin_env_passcode', 'user', user.id);
     store.save();
+    void syncProfileToSupabase(user);
+    void syncSystemSettingsToSupabase(store.db.systemSettings);
     res.json({ user: sanitizeUser(user) });
     return;
   }
@@ -370,6 +455,8 @@ app.post('/api/admin/claim', requireAuth, (req: AuthedRequest, res) => {
   store.db.systemSettings.adminClaimed = true;
   store.logAdminAction(user.id, user.email, 'claim_first_run_admin', 'user', user.id);
   store.save();
+  void syncProfileToSupabase(user);
+  void syncSystemSettingsToSupabase(store.db.systemSettings);
   res.json({ user: sanitizeUser(user) });
 });
 
@@ -771,7 +858,10 @@ app.get('/api/media/:fileName', requireAuth, (req: AuthedRequest, res) => {
 });
 
 // ---------- PROJECTS & DASHBOARD HISTORY ----------
-app.get('/api/projects', requireAuth, (req: AuthedRequest, res) => {
+app.get('/api/projects', requireAuth, async (req: AuthedRequest, res) => {
+  if (isSupabaseEnabled()) {
+    await loadUserDashboardFromSupabase(req.user!.id);
+  }
   const projects = store.db.aiProjects.filter((p) => p.userId === req.user!.id);
   const transactions = store.db.creditTransactions.filter((t) => t.userId === req.user!.id).slice(0, 50);
   const payments = store.db.paymentTransactions.filter((p) => p.userId === req.user!.id);
@@ -802,6 +892,7 @@ app.post('/api/projects', requireAuth, (req: AuthedRequest, res) => {
   };
   store.db.aiProjects.unshift(project);
   store.save();
+  void syncProjectToSupabase(project);
   res.status(201).json({ project });
 });
 
@@ -819,6 +910,7 @@ app.patch('/api/projects/:id', requireAuth, (req: AuthedRequest, res) => {
   }
   project.updatedAt = new Date().toISOString();
   store.save();
+  void syncProjectToSupabase(project);
   res.json({ project });
 });
 
@@ -828,8 +920,11 @@ app.delete('/api/projects/:id', requireAuth, (req: AuthedRequest, res) => {
     res.status(404).json({ error: 'Project not found' });
     return;
   }
-  store.db.aiProjects.splice(idx, 1);
+  const [removed] = store.db.aiProjects.splice(idx, 1);
   store.save();
+  if (removed) {
+    void deleteProjectFromSupabase(removed.id, req.user!.id);
+  }
   res.json({ ok: true });
 });
 
@@ -897,7 +992,10 @@ app.post('/api/billing/cancel-subscription', requireAuth, (req: AuthedRequest, r
 });
 
 // ---------- SUPER-ADMIN API ----------
-app.get('/api/admin/overview', requireAuth, requireAdmin, (_req, res) => {
+app.get('/api/admin/overview', requireAuth, requireAdmin, async (_req, res) => {
+  if (isSupabaseEnabled()) {
+    await loadAllAdminRecordsFromSupabase();
+  }
   const now = Date.now();
   const dayAgo = now - 86400_000;
   const monthAgo = now - 30 * 86400_000;
@@ -990,6 +1088,7 @@ app.put('/api/admin/airforce/config', requireAuth, requireAdmin, (req: AuthedReq
     keyUpdated: Boolean(apiKey || clearApiKey),
   });
   store.save();
+  void syncAirforceConfigToSupabase(cfg);
   res.json({ airforce: sanitizeAirforceForClient(), health: getHealthSnapshot() });
 });
 
@@ -1036,6 +1135,7 @@ app.put('/api/admin/airforce/models', requireAuth, requireAdmin, (req: AuthedReq
   cfg.updatedAt = new Date().toISOString();
   store.logAdminAction(req.user!.id, req.user!.email, 'update_airforce_models', 'ai_provider', 'airforce');
   store.save();
+  void syncToolAssignmentsToSupabase(cfg.toolModelAssignments);
   res.json({ airforce: sanitizeAirforceForClient() });
 });
 
@@ -1102,6 +1202,15 @@ app.patch('/api/admin/users/:id', requireAuth, requireAdmin, (req: AuthedRequest
     planId,
   });
   store.save();
+  void syncProfileToSupabase(target);
+  const targetBal = store.db.creditBalances.find((b) => b.userId === target.id);
+  if (targetBal) {
+    void syncCreditsToSupabase(target.id, targetBal, store.db.creditTransactions[0]);
+  }
+  const targetSub = store.db.subscriptions.find((s) => s.userId === target.id);
+  if (targetSub) {
+    void syncSubscriptionToSupabase(targetSub);
+  }
   res.json({ user: sanitizeUser(target) });
 });
 
@@ -1161,6 +1270,7 @@ app.put('/api/admin/settings', requireAuth, requireAdmin, (req: AuthedRequest, r
   }
   store.logAdminAction(req.user!.id, req.user!.email, 'update_system_settings', 'system_settings', 'global');
   store.save();
+  void syncSystemSettingsToSupabase(s);
   res.json({ settings: s });
 });
 
@@ -1172,8 +1282,12 @@ app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
   res.status(500).json({ error: err instanceof Error ? err.message : 'Internal server error' });
 });
 
+const IS_SERVERLESS = Boolean(
+  process.env.VERCEL || process.env.VERCEL_ENV || process.env.AWS_LAMBDA_FUNCTION_NAME
+);
+
 async function startServer() {
-  if (process.env.NODE_ENV !== 'production' && !process.env.VERCEL) {
+  if (process.env.NODE_ENV !== 'production' && !IS_SERVERLESS) {
     const vitePkg = 'vite';
     const { createServer: createViteServer } = (await import(vitePkg)) as typeof import('vite');
     const vite = await createViteServer({
@@ -1194,7 +1308,7 @@ async function startServer() {
   });
 }
 
-if (!process.env.VERCEL) {
+if (!IS_SERVERLESS) {
   // Scheduled cleanup & stale video job recovery (runs every 5 minutes in long-lived server process)
   setInterval(() => {
     recoverStaleVideoJobs();

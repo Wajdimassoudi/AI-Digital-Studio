@@ -4,6 +4,9 @@ import os from 'node:os';
 import path from 'node:path';
 import type {
   AirforceConfigRecord,
+  CreditBalanceRecord,
+  CreditTransactionRecord,
+  NotificationRecord,
   PricingPlanRecord,
   StudioDatabase,
   SystemSettingsRecord,
@@ -233,6 +236,8 @@ function createInitialDb(): StudioDatabase {
 
 class StudioStore {
   private data: StudioDatabase;
+  onCreditChange?: (userId: string, balance: CreditBalanceRecord, tx: CreditTransactionRecord) => void;
+  onNotification?: (notification: NotificationRecord) => void;
 
   constructor() {
     ensureDirs();
@@ -301,7 +306,7 @@ class StudioStore {
     bal.reservedCredits += amount;
     bal.updatedAt = new Date().toISOString();
 
-    this.data.creditTransactions.unshift({
+    const tx: CreditTransactionRecord = {
       id: crypto.randomUUID(),
       userId,
       type: 'reserve',
@@ -311,8 +316,10 @@ class StudioStore {
       idempotencyKey,
       description,
       createdAt: new Date().toISOString(),
-    });
+    };
+    this.data.creditTransactions.unshift(tx);
     this.save();
+    this.onCreditChange?.(userId, bal, tx);
     return true;
   }
 
@@ -332,7 +339,7 @@ class StudioStore {
     bal.lifetimeUsed += amount;
     bal.updatedAt = new Date().toISOString();
 
-    this.data.creditTransactions.unshift({
+    const tx: CreditTransactionRecord = {
       id: crypto.randomUUID(),
       userId,
       type: 'debit',
@@ -342,8 +349,10 @@ class StudioStore {
       idempotencyKey,
       description,
       createdAt: new Date().toISOString(),
-    });
+    };
+    this.data.creditTransactions.unshift(tx);
     this.save();
+    this.onCreditChange?.(userId, bal, tx);
   }
 
   refundCredits(
@@ -362,7 +371,7 @@ class StudioStore {
     bal.reservedCredits = Math.max(0, bal.reservedCredits - amount);
     bal.updatedAt = new Date().toISOString();
 
-    this.data.creditTransactions.unshift({
+    const tx: CreditTransactionRecord = {
       id: crypto.randomUUID(),
       userId,
       type: 'refund',
@@ -372,8 +381,10 @@ class StudioStore {
       idempotencyKey,
       description,
       createdAt: new Date().toISOString(),
-    });
+    };
+    this.data.creditTransactions.unshift(tx);
     this.save();
+    this.onCreditChange?.(userId, bal, tx);
   }
 
   grantCredits(
@@ -398,7 +409,7 @@ class StudioStore {
     }
     bal.updatedAt = new Date().toISOString();
 
-    this.data.creditTransactions.unshift({
+    const tx: CreditTransactionRecord = {
       id: crypto.randomUUID(),
       userId,
       type,
@@ -408,8 +419,10 @@ class StudioStore {
       idempotencyKey,
       description,
       createdAt: new Date().toISOString(),
-    });
+    };
+    this.data.creditTransactions.unshift(tx);
     this.save();
+    this.onCreditChange?.(userId, bal, tx);
     return bal.availableCredits;
   }
 
@@ -419,7 +432,7 @@ class StudioStore {
     message: string,
     kind: 'info' | 'success' | 'warning' | 'error' = 'info'
   ) {
-    this.data.notifications.unshift({
+    const notif: NotificationRecord = {
       id: crypto.randomUUID(),
       userId,
       title,
@@ -427,11 +440,13 @@ class StudioStore {
       kind,
       isRead: false,
       createdAt: new Date().toISOString(),
-    });
+    };
+    this.data.notifications.unshift(notif);
     if (this.data.notifications.length > 500) {
       this.data.notifications = this.data.notifications.slice(0, 500);
     }
     this.save();
+    this.onNotification?.(notif);
   }
 
   logAdminAction(
